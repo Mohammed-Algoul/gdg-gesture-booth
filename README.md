@@ -12,6 +12,8 @@ A gesture-triggered photo booth for GDG on Campus – Al-Aqsa University events.
 - [العربية](#العربية)
 - [English](#english)
 
+> **New: GDG Face Puzzle** — a Python/OpenCV webcam game (snap your face, solve it with pinch gestures, get a framed photo). See [`face_puzzle/README.md`](face_puzzle/README.md).
+
 ---
 
 <div dir="rtl">

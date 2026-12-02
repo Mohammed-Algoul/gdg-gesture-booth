@@ -1,0 +1,21 @@
+# Exact pins, tested together on Python 3.13 (CPython). Supported: Python 3.10 - 3.13.
+# Python 3.14 is NOT supported yet: numpy 2.2.6 (the newest numpy that
+# opencv-contrib-python 4.12 accepts) has no 3.14 wheels.
+#
+# Why opencv-contrib-python and not opencv-python?
+#   mediapipe already depends on opencv-contrib-python. Installing BOTH packages
+#   puts two copies of the `cv2` module in the venv and they overwrite each other,
+#   which causes confusing import errors. One OpenCV package = no conflict.
+#
+# Why opencv 4.12 and not 5.x? The 5.x macOS wheels need macOS 15+; 4.12 works on macOS 13+.
+#
+# Intel (x86_64) Macs: mediapipe 1.x has no Intel-Mac wheel. See README -> Troubleshooting.
+mediapipe==1.2.3
+opencv-contrib-python==4.12.0.88
+numpy==2.2.6
+# Pillow: anti-aliased text when generating the GDG frame (frame_style.py).
+# mediapipe already pulls it in (via matplotlib); pinned here so the version is fixed.
+pillow==11.3.0
+
+# Tests only (not needed at the event)
+pytest==9.1.1
