@@ -9,3 +9,4 @@ venv/
 # GDG Face Puzzle: photos are only saved with consent and must never be committed
 face_puzzle/captures/
 face_puzzle/demo_output/
+web_puzzle/.e2e_tmp/

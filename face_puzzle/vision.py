@@ -50,6 +50,13 @@ class _Clock:
         return ms
 
 
+def square_crop(w: int, h: int) -> tuple[int, int, int]:
+    """(x, y, side) of the square region searched for faces: centred for
+    landscape frames, top-aligned for portrait ones (faces are near the top)."""
+    side = min(w, h)
+    return (w - side) // 2, 0, side
+
+
 def _require(path: Path) -> str:
     path = Path(path)
     if not path.is_file():
@@ -77,13 +84,19 @@ class FaceDetector:
         self._clock = _Clock()
 
     def detect(self, frame_bgr: np.ndarray) -> list[FaceBox]:
+        """BlazeFace (short range) squeezes the image into 128x128, so on a wide
+        frame a person standing back becomes too small to detect. We look at a
+        SQUARE crop instead (centred; top-aligned for portrait frames)."""
         h, w = frame_bgr.shape[:2]
-        result = self._detector.detect_for_video(_to_mp_image(frame_bgr), self._clock.next_ms())
+        x0, y0, side = square_crop(w, h)
+        crop = np.ascontiguousarray(frame_bgr[y0:y0 + side, x0:x0 + side])
+        result = self._detector.detect_for_video(_to_mp_image(crop), self._clock.next_ms())
         faces = []
         for det in result.detections:
-            bb = det.bounding_box                     # pixels
+            bb = det.bounding_box                     # pixels in the crop
             score = det.categories[0].score if det.categories else 0.0
-            faces.append(FaceBox(bb.origin_x / w, bb.origin_y / h, bb.width / w, bb.height / h, score))
+            faces.append(FaceBox((x0 + bb.origin_x) / w, (y0 + bb.origin_y) / h,
+                                 bb.width / w, bb.height / h, score))
         return faces
 
     def close(self) -> None:

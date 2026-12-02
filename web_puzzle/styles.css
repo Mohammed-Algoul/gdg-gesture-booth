@@ -1,0 +1,33 @@
+:root {
+  --bg: #0b0d12;
+  --surface: rgba(22, 25, 33, 0.92);
+  --text: #f1f3f4;
+  --muted: #9aa0a6;
+  --font: "Segoe UI", Tahoma, "Noto Sans Arabic", "Noto Kufi Arabic", "Geeza Pro", Roboto, Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); font-family: var(--font); overflow: hidden; }
+.app { position: fixed; inset: 0; display: grid; place-items: center; }
+#game {
+  width: 100vw; height: 100vh;
+  object-fit: contain;          /* letterbox; main.js undoes it for pointer coordinates */
+  touch-action: none;
+  cursor: crosshair;
+  display: block;
+}
+.overlay { position: fixed; inset: 0; display: grid; place-items: center; background: rgba(11, 13, 18, 0.88); z-index: 10; }
+.overlay[hidden] { display: none; }
+.overlay__card { background: var(--surface); border: 1px solid rgba(255,255,255,0.12); border-radius: 20px; padding: 28px 36px; max-width: min(560px, 92vw); text-align: center; box-shadow: 0 12px 40px rgba(0,0,0,0.45); }
+.overlay__card h1 { margin: 0 0 8px; font-size: 28px; direction: ltr; background: linear-gradient(90deg, #4285F4, #EA4335, #FBBC04, #34A853); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.overlay__title { font-size: 22px; font-weight: 700; margin: 8px 0 4px; }
+.overlay__sub { color: var(--muted); margin: 0 0 12px; line-height: 1.6; }
+.overlay[data-error="1"] .overlay__title { color: #EA4335; }
+.overlay__button { font: inherit; font-size: 18px; font-weight: 700; color: #fff; background: #34A853; border: 0; border-radius: 12px; padding: 10px 24px; cursor: pointer; }
+.overlay__button[hidden] { display: none; }
+.keys { list-style: none; padding: 0; margin: 18px 0 0; display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: center; color: var(--muted); font-size: 14px; }
+kbd { font-family: ui-monospace, Consolas, monospace; background: #2a2e37; border: 1px solid #444; border-bottom-width: 3px; border-radius: 6px; padding: 1px 7px; color: var(--text); }
+.banner { position: fixed; top: 12px; left: 50%; transform: translateX(-50%); background: #b3261e; color: #fff; padding: 8px 16px; border-radius: 10px; z-index: 11; font-weight: 600; }
+.banner[hidden] { display: none; }
+.back { position: fixed; bottom: 10px; left: 12px; color: var(--muted); font-size: 12px; text-decoration: none; opacity: 0.5; z-index: 5; }
+.back:hover { opacity: 1; }
+:fullscreen .back { display: none; }

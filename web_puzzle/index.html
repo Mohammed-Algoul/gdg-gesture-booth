@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <!--
+    Strict CSP: the page may only talk to its own origin (no CDN, no analytics,
+    no uploads). Models and the MediaPipe WASM runtime are served from this repo.
+  -->
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob: mediastream:; connect-src 'self' data: blob:; worker-src 'self' blob:; font-src 'self'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="theme-color" content="#0b0d12">
+  <title>GDG Face Puzzle — لغز الوجه</title>
+  <link rel="icon" href="../assets/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="styles.css">
+  <script type="module" src="src/main.js"></script>
+</head>
+<body>
+  <main class="app">
+    <canvas id="game" width="960" height="720" aria-label="GDG Face Puzzle"></canvas>
+    <video id="video" autoplay muted playsinline hidden></video>
+
+    <div class="overlay" id="overlay" role="status" aria-live="polite">
+      <div class="overlay__card">
+        <h1>GDG Face Puzzle</h1>
+        <p class="overlay__title" id="ovTitle">جاري التحميل…</p>
+        <p class="overlay__sub" id="ovSub"></p>
+        <button class="overlay__button" id="ovButton" type="button" hidden></button>
+        <ul class="keys">
+          <li><kbd>M</kbd> وضع الماوس</li>
+          <li><kbd>Space</kbd> بدء جولة يدويًا</li>
+          <li><kbd>F</kbd> ملء الشاشة</li>
+          <li><kbd>Q</kbd> إيقاف</li>
+        </ul>
+      </div>
+    </div>
+    <div class="banner" id="banner" role="alert" hidden></div>
+    <a class="back" href="../" title="كشك التصوير">↩ كشك التصوير</a>
+  </main>
+</body>
+</html>

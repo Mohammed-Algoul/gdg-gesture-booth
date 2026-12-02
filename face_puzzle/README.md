@@ -17,6 +17,7 @@ their fingers to drop it. The finished face gets the GDG frame. It is saved
 **only if the player says YES**.
 
 Python + OpenCV + MediaPipe Tasks. Runs **fully offline** once installed.
+There is also a no-install **browser version** with the same logic: [`../web_puzzle/`](../web_puzzle/README.md).
 
 ---
 

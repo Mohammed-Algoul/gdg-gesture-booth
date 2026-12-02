@@ -271,3 +271,10 @@ def test_crop_square_with_margin_and_clamping():
     assert c.shape == (180, 180) and c[0, 0] == 0
     c = crop_square(frame, (100, 0, 400, 400), 0.4)      # too big: clamped to frame height
     assert c.shape == (480, 480)
+
+
+def test_face_search_square_crop():
+    from vision import square_crop
+    assert square_crop(1280, 720) == (280, 0, 720)      # landscape: centred
+    assert square_crop(640, 800) == (0, 0, 640)         # portrait: top-aligned
+    assert square_crop(640, 480) == (80, 0, 480)

@@ -39,7 +39,8 @@ self.addEventListener('install', (event) => {
 self.addEventListener('activate', (event) => {
   event.waitUntil(
     caches.keys()
-      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))))
+      // Only delete the booth's OWN old caches (web_puzzle/ has its own 'gdg-puzzle-*' cache).
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith('gdg-booth-') && k !== CACHE).map((k) => caches.delete(k))))
       .then(() => self.clients.claim()),
   );
 });

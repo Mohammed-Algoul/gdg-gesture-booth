@@ -31,6 +31,10 @@ jobs:
                    vendor/mediapipe/tasks-vision/wasm/vision_wasm_internal.wasm; do
             test -s "$f" || { echo "::error::Missing $f"; exit 1; }
           done
+          for f in web_puzzle/index.html web_puzzle/sw.js web_puzzle/models/blaze_face_short_range.tflite \
+                   web_puzzle/assets/gdg_logo.png; do
+            test -s "$f" || { echo "::error::Missing $f"; exit 1; }
+          done
           if [ ! -s models/hand_landmarker.task ]; then
             echo "::warning::models/hand_landmarker.task is missing — gesture detection will be disabled (manual capture still works)."
           fi
@@ -51,7 +55,8 @@ jobs:
         run: |
           mkdir -p _site
           cp index.html sw.js _site/
-          cp -r src assets vendor models _site/
+          cp -r src assets vendor models web_puzzle _site/
+          rm -rf _site/web_puzzle/tests
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
