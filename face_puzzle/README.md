@@ -1,5 +1,15 @@
 # GDG Face Puzzle
 
+<div dir="rtl">
+
+**تشغيل سريع (Windows):** نزّل الـ ZIP من GitHub وفكّ الضغط، ثم ادخل مجلد <code dir="ltr">face_puzzle</code>.
+انقر نقرًا مزدوجًا على <code dir="ltr">run_windows.bat</code>. أول مرة يحتاج إنترنت (Python 3.10–3.13 مثبت، والتثبيت يأخذ دقائق)، وبعدها يعمل بدون إنترنت.
+إذا ظهرت رسالة "Windows protected your PC" اضغط More info ← Run anyway.
+على macOS: افتح Terminal داخل المجلد واكتب <code dir="ltr">bash run_mac.sh</code>.
+المفاتيح: <code dir="ltr">M</code> وضع الماوس · <code dir="ltr">Space</code> بدء جولة يدويًا · <code dir="ltr">F</code> ملء الشاشة · <code dir="ltr">Q</code> خروج.
+
+</div>
+
 A webcam game for **GDG on Campus – Al-Aqsa University** events. The player shows
 their face, the game snaps it, cuts it into an N×N puzzle and shuffles it. They
 solve it **with hand gestures**: pinch a tile to pick it up, move it, and open
@@ -9,6 +19,16 @@ their fingers to drop it. The finished face gets the GDG frame. It is saved
 Python + OpenCV + MediaPipe Tasks. Runs **fully offline** once installed.
 
 ---
+
+## 0. One-click launchers
+
+| OS | How | What it does |
+|---|---|---|
+| Windows | double-click `run_windows.bat` | finds Python 3.10–3.13 (`py` launcher or `python`), creates `.venv` if missing, installs `requirements.txt` (only when it changed), then starts `main.py` |
+| macOS | `bash run_mac.sh` in Terminal | same steps |
+
+Options are passed through, e.g. `run_windows.bat --camera 1` or `bash run_mac.sh --grid 4`.
+First run needs internet (~150 MB of packages). After that it works offline.
 
 ## 1. Setup (once, needs internet)
 
@@ -73,9 +93,11 @@ and `captures/` is git-ignored.
   `scripts/make_frame.py`: a rounded border with a gradient through the four Google colours
   (blue top, red right, yellow bottom, green left) and a white pill header with the logo and
   "Google Developer Group / On Campus · Al-Aqsa University".
-* **Logo:** put the official file at `assets/gdg_logo.png` (transparent PNG), then run
-  `python scripts/make_frame.py --force`. The logo is pasted as-is and is never redrawn.
-  Without the file, the logo area is left empty.
+* **Logo:** `assets/gdg_logo.png` (the official logo, transparent PNG) is pasted into the pill
+  as-is, with transparent margins trimmed. It is never redrawn. To change it, replace the file. The
+  launchers notice it is newer than the generated frame and rebuild `gdg_frame.png` automatically
+  (`python scripts/make_frame.py --auto`). You can also force it with `python scripts/make_frame.py --force`.
+  Without a logo file, the pill shows just the two lines of text, centred.
 * **Using your own official frame instead:** copy any transparent PNG over
   `assets/gdg_frame.png`. It does **not** need to be square. The game:
   1. scales it uniformly so the longest side is `output_size` (1080). It is never stretched.
@@ -85,7 +107,8 @@ and `captures/` is git-ignored.
   4. puts the "Solved in 0:42 | 12 moves" text in a fully transparent spot near the bottom of the
      window, so it never covers your artwork.
   If the file is missing, the same style is generated **in memory only**. Nothing is ever written
-  over your frame. `make_frame.py` also refuses to overwrite it unless you pass `--force`.
+  over your frame. `make_frame.py` refuses to overwrite it unless you pass `--force`, and `--auto`
+  only rebuilds frames it generated itself (marked by a PNG text tag), so official artwork is safe.
 * **Live game screen:** the same style is drawn around the game window, generated at window
   size so it matches the camera's aspect ratio. To use custom art there too, save a transparent
   PNG with the window's aspect ratio (4:3 for 640×480) as `assets/gdg_frame_live.png`.
@@ -134,7 +157,7 @@ camera frame ──► Game.step(frame) ──► canvas ──► cv2.imshow
 ## 6. Tests and headless demo (no camera needed)
 
 ```bash
-python -m pytest -q                 # 68 tests: puzzle, gestures, rendering/frame, full game flow
+python -m pytest -q                 # 72 tests: puzzle, gestures, rendering/frame, full game flow
 python scripts/headless_demo.py     # writes demo_output/*.png
 python scripts/headless_demo.py --image some_photo.jpg   # real FaceDetector on your photo
 ```

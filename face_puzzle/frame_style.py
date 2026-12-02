@@ -102,15 +102,19 @@ def build_frame(width: int, height: int, logo_path: Path | None = None) -> np.nd
     logo = None
     if logo_path is not None and Path(logo_path).is_file():
         logo = Image.open(logo_path).convert("RGBA")
+        bbox = logo.getchannel("A").point(lambda a: 255 if a > 10 else 0).getbbox()
+        if bbox:                                                # trim transparent margins
+            logo = logo.crop(bbox)
         lw = max(1, round(logo.width * logo_h / logo.height))
         lw = min(lw, round(pill_h * 2.6))                       # very wide logos get capped
         lh = max(1, round(logo.height * lw / logo.width))
         logo = logo.resize((lw, lh), Image.LANCZOS)
         logo_w = lw
-    else:
-        logo_w = round(logo_h * 1.8)                            # reserved, left empty
     pad, gap = round(pill_h * 0.42), round(pill_h * 0.22)
-    pill_w = min(width - 4 * border, pad + logo_w + gap + text_w + pad)
+    if logo is not None:
+        pill_w = min(width - 4 * border, pad + logo_w + gap + text_w + pad)
+    else:                                                       # no logo: no slot, text centred
+        pill_w = min(width - 4 * border, pad + text_w + pad)
     px0 = (width - pill_w) // 2
     box = (px0, pill_top, px0 + pill_w, pill_top + pill_h)
 
@@ -128,16 +132,20 @@ def build_frame(width: int, height: int, logo_path: Path | None = None) -> np.nd
     canvas = Image.alpha_composite(canvas, white)
 
     # 3) logo (pasted as-is) and text
-    lx = px0 + pad
-    if logo is not None:
-        canvas.alpha_composite(logo, (lx, pill_top + (pill_h - logo.height) // 2))
-    tx = lx + logo_w + gap
     d = ImageDraw.Draw(canvas)
     title_h, sub_h = tb[3] - tb[1], sb[3] - sb[1]
+    title_w, sub_w = tb[2] - tb[0], sb[2] - sb[0]
     line_gap = round(pill_h * 0.09)
     ty = pill_top + (pill_h - (title_h + line_gap + sub_h)) // 2
-    d.text((tx - tb[0], ty - tb[1]), TITLE, font=bold, fill=TEXT_DARK)
-    d.text((tx - sb[0], ty + title_h + line_gap - sb[1]), SUBTITLE, font=regular, fill=TEXT_GREY)
+    if logo is not None:                                        # logo left, text left-aligned
+        lx = px0 + pad
+        canvas.alpha_composite(logo, (lx, pill_top + (pill_h - logo.height) // 2))
+        tx_title = tx_sub = lx + logo_w + gap
+    else:                                                       # both lines centred in the pill
+        cx = px0 + pill_w / 2
+        tx_title, tx_sub = round(cx - title_w / 2), round(cx - sub_w / 2)
+    d.text((tx_title - tb[0], ty - tb[1]), TITLE, font=bold, fill=TEXT_DARK)
+    d.text((tx_sub - sb[0], ty + title_h + line_gap - sb[1]), SUBTITLE, font=regular, fill=TEXT_GREY)
 
     rgba = np.asarray(canvas, dtype=np.uint8)
     return np.ascontiguousarray(rgba[..., [2, 1, 0, 3]])       # RGBA -> BGRA
