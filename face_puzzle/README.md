@@ -6,7 +6,8 @@
 انقر نقرًا مزدوجًا على <code dir="ltr">run_windows.bat</code>. أول مرة يحتاج إنترنت (Python 3.10–3.13 مثبت، والتثبيت يأخذ دقائق)، وبعدها يعمل بدون إنترنت.
 إذا ظهرت رسالة "Windows protected your PC" اضغط More info ← Run anyway.
 على macOS: افتح Terminal داخل المجلد واكتب <code dir="ltr">bash run_mac.sh</code>.
-المفاتيح: <code dir="ltr">M</code> وضع الماوس · <code dir="ltr">Space</code> بدء جولة يدويًا · <code dir="ltr">F</code> ملء الشاشة · <code dir="ltr">Q</code> خروج.
+اضغط <b>START</b> (أو <code dir="ltr">Space</code>، أو اقرص مع التثبيت على الزر) لبدء العدّ — لا شيء يبدأ تلقائيًا. اختر حجم اللغز من الأزرار أو بالمفاتيح <code dir="ltr">2</code>–<code dir="ltr">5</code>.
+المفاتيح: <code dir="ltr">M</code> وضع الماوس · <code dir="ltr">Space</code> ابدأ · <code dir="ltr">F</code> ملء الشاشة · <code dir="ltr">Q</code> خروج.
 
 </div>
 
@@ -71,18 +72,21 @@ Everything else is in `config.py`.
 
 | Input | Action |
 |---|---|
-| Face in view (steady ~1 s) | start the 3-2-1 countdown → photo → puzzle |
+| **START** button: click it, press `Space`, or pinch-hold it ~1 s | start the 3-2-1 countdown. Nothing starts automatically. |
+| Puzzle-size buttons `2x2` … `5x5` (click / pinch-hold) or keys `2`–`5` | grid size. The selected one is highlighted, and the choice is kept for the next player. |
+| End of the countdown | the face is captured. If no face was seen at that moment: "No face detected - please try again", and back to the start screen. |
 | **Pinch** (thumb + index) over a tile | grab it |
 | Move while pinching | drag (the tile follows your fingers) |
 | Open fingers | drop → swaps with the tile underneath |
-| Pinch-**hold** ~1 s on YES / NO | answer "Save photo?" |
+| Pinch-**hold** ~1 s on YES / NO | answer "Save photo?" (a mouse click also works) |
 | `Y` / `N` | answer "Save photo?" from the keyboard |
 | `R` | restart the round (nothing is saved) |
-| `M` | toggle **mouse mode** (click-drag tiles, click YES/NO) |
+| `M` | toggle **mouse mode** (click-drag tiles; buttons can always be clicked) |
 | `F` | toggle fullscreen |
-| `Space` | start a round manually (e.g. if face detection struggles) |
-| `2`–`6` | grid size for the next round |
 | `Q` / `Esc` | quit |
+
+After every round (saved or not) the game returns to the start screen and waits for START.
+A pinch that is still closed from the previous screen doesn't count: the hand must open first.
 
 Privacy: nothing is written to disk until the player chooses **YES**. If nobody
 answers within 30 s, that counts as NO. Photos go to `captures/GDG_FacePuzzle_YYYYMMDD_HHMMSS.png`,
@@ -130,7 +134,8 @@ camera frame ──► Game.step(frame) ──► canvas ──► cv2.imshow
 * **`main.py`** owns the camera, the window and the keyboard. It loops: read frame →
   `game.step(frame)` → show the result → pass the key to `game.handle_key`. If a model is
   missing, that feature is turned off (mouse mode / Space) instead of crashing.
-* **`game.py`** is a state machine: `ATTRACT → COUNTDOWN → PLAY → WIN → CONSENT → ATTRACT`.
+* **`game.py`** is a state machine: `ATTRACT (start screen) → COUNTDOWN → PLAY → WIN → CONSENT → ATTRACT`.
+  The start screen waits for START. The face is tracked during the countdown and checked at capture time.
   Each state has one handler that reads input and draws its screen. The camera, detectors and
   clock are *injected*, so the exact same class runs in the tests and the headless demo with
   fakes. `DragController` holds the grab/drop logic shared by hand and mouse: both are turned
@@ -158,7 +163,7 @@ camera frame ──► Game.step(frame) ──► canvas ──► cv2.imshow
 ## 6. Tests and headless demo (no camera needed)
 
 ```bash
-python -m pytest -q                 # 72 tests: puzzle, gestures, rendering/frame, full game flow
+python -m pytest -q                 # 82 tests: puzzle, gestures, rendering/frame, full game flow
 python scripts/headless_demo.py     # writes demo_output/*.png
 python scripts/headless_demo.py --image some_photo.jpg   # real FaceDetector on your photo
 ```
@@ -171,7 +176,7 @@ The demo drives the real `Game` with a synthetic face, a scripted synthetic hand
 | Problem | Fix |
 |---|---|
 | "Camera 0 could not be opened" / black window | Close Zoom/Teams/OBS. Try `--camera 1` (or 2). On Windows try `--backend msmf` if DirectShow fails. On macOS, allow camera access for Terminal/VS Code in *System Settings → Privacy & Security → Camera*, then restart the terminal. |
-| Face not detected | Face the light (a window or lamp **in front** of you, not behind you). Come closer: the face must be at least ~18% of the image height (`face_min_size`). Or press `Space`. |
+| "No face detected - please try again" | Face the light (a window or lamp **in front** of you, not behind you). Come closer: the face must be at least ~18% of the image height (`face_min_size`). Look at the camera when the countdown ends. |
 | Hand jumpy / pinch unreliable | Better lighting, plain background, keep your palm facing the camera. Tune `pinch_grab_threshold` / `pinch_release_threshold` / `smoothing_alpha` in `config.py`. As a fallback, press `M` for mouse mode. |
 | Tiles drop while dragging | Raise `pinch_release_threshold` (e.g. 0.5) or `hand_lost_grace_frames`. |
 | Low FPS | Use 640×480 (the default). Don't ask for 1080p. Close other apps. Plug in the laptop (battery saver throttles the CPU). The FPS counter is top-left. |

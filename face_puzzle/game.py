@@ -1,5 +1,9 @@
 """The game state machine: ATTRACT -> COUNTDOWN -> PLAY -> WIN -> CONSENT -> ATTRACT.
 
+ATTRACT is the start screen: live camera, a grid-size picker and a big START
+button. Nothing starts on its own: the countdown begins only on START (click,
+Space, or a ~1 s pinch-hold on the button).
+
 The Game never touches the camera or the window directly. main.py feeds it one
 camera frame at a time (`step`) plus keyboard/mouse events, and shows the
 returned canvas. Because detectors and the clock are injected, the very same
@@ -106,7 +110,7 @@ class Game:
         self.now_datetime = now_datetime
         self.W, self.H = cfg.canvas_size
         self.mouse_mode = cfg.mouse_mode or hand_tracker is None
-        self.grid_size = cfg.grid_size
+        self.grid_size = cfg.grid_size        # kept between rounds: the next player sees the last choice
         self.tracker = PinchTracker(cfg.pinch_grab_threshold, cfg.pinch_release_threshold,
                                     cfg.pinch_grab_frames, cfg.pinch_release_frames,
                                     cfg.hand_lost_grace_frames, cfg.smoothing_alpha)
@@ -129,7 +133,7 @@ class Game:
         self.last_saved: Path | None = None
         self._last_t: float | None = None
         self.fps = 0.0
-        self._cooldown_until = 0.0
+        self._last_ratio = None
         self._reset_round()
         self.state = State.ATTRACT
 
@@ -147,10 +151,8 @@ class Game:
         self.puzzle: Puzzle | None = None
         self.final_image: np.ndarray | None = None
         self.face_box = None            # last face box (pixels in the clean frame)
-        self._prev_face = None
-        self._steady_since: float | None = None
-        self._last_face_seen = 0.0
-        self._manual_start = False
+        self._last_face_at = -math.inf  # when a face was last seen during the countdown
+        self.countdown_start: float | None = None
         self.play_start = self.win_start = self.consent_start = 0.0
         self.elapsed_final = 0.0
         self._flash_until = 0.0
@@ -162,9 +164,14 @@ class Game:
         self._confetti = None
 
     def restart(self) -> None:
-        """Back to the attract screen, discarding the current round (nothing is saved)."""
+        """Back to the start screen, discarding the current round (nothing is saved).
+        It then waits there for START."""
         self._reset_round()
         self.state = State.ATTRACT
+
+    def set_grid(self, n: int) -> None:
+        if n in self.cfg.grid_choices:
+            self.grid_size = n
 
     def _toast(self, text: str, seconds: float, color=R.WHITE) -> None:
         self.toast = _Toast(text, self.clock() + seconds, color)
@@ -193,10 +200,11 @@ class Game:
             self.tracker.reset()
             self._mouse_events.clear()
         elif k == " " and self.state is State.ATTRACT:
-            self._start_countdown(manual=True)
-        elif k in "23456" and k:
-            self.grid_size = int(k)
-            self._toast(f"Grid {k}x{k} (next round)", 1.5)
+            self._start_countdown()
+        elif k.isdigit() and int(k) in self.cfg.grid_choices:
+            self.set_grid(int(k))
+            if self.state is not State.ATTRACT:
+                self._toast(f"Puzzle size {k}x{k} (next round)", 1.5)
         elif self.state is State.CONSENT and k in ("y", "n"):
             self._answer_consent(k == "y")
         return None
@@ -211,15 +219,50 @@ class Game:
             self._mouse_down = False
             self._mouse_events.append(EventType.RELEASE)
 
-    def _pointer_events(self, hand_px) -> tuple[list[EventType], tuple[float, float] | None, bool]:
-        """Unify mouse and hand into: (events this frame, cursor, is-pressed)."""
+    def _pointer_events(self, hand_px):
+        """Unify mouse and hand into: (events this frame, cursor, is-pressed, click).
+
+        `click` = where the mouse button went down this frame. It is reported in
+        hand mode too, so on-screen buttons can always be clicked.
+        """
+        click = self._mouse_pos if EventType.GRAB in self._mouse_events else None
         if self.mouse_mode:
             events = self._mouse_events or [EventType.DRAG if self._mouse_down else EventType.NONE]
             self._mouse_events = []
-            return events, self._mouse_pos, self._mouse_down
+            return events, self._mouse_pos, self._mouse_down, click
+        self._mouse_events = []
         ev = self.tracker.update(hand_px)
         self._last_ratio = ev.ratio
-        return [ev.type], ev.cursor, self.tracker.is_grabbing
+        return [ev.type], ev.cursor, self.tracker.is_grabbing, click
+
+    def _update_hold(self, hovered: str | None, pressed: bool, now: float) -> str | None:
+        """Pinch-hold on on-screen buttons. Returns the button key once it has been
+        held for button_hold_seconds. The hand must be seen OPEN before a hold
+        counts, so a pinch still closed from the previous screen can't press the
+        next button, and one long pinch can't trigger two buttons in a row."""
+        if not pressed:
+            if self._last_ratio is None or self._last_ratio > self.cfg.pinch_release_threshold:
+                self._armed = True
+            self._hold_button = None
+            return None
+        if not self._armed or hovered is None:
+            self._hold_button = None
+            return None
+        if self._hold_button != hovered:
+            self._hold_button, self._hold_start = hovered, now
+            return None
+        if now - self._hold_start >= self.cfg.button_hold_seconds:
+            self._armed = False
+            self._hold_button = None
+            return hovered
+        return None
+
+    def hold_progress(self, key: str, now: float) -> float:
+        return (now - self._hold_start) / self.cfg.button_hold_seconds if self._hold_button == key else 0.0
+
+    @staticmethod
+    def _hit(buttons: dict[str, R.Rect], p) -> str | None:
+        return next((k for k, r in buttons.items() if r.contains(p)), None)
 
     # ------------------------------------------------------------------ main step
     def step(self, frame_bgr: np.ndarray) -> np.ndarray:
@@ -233,8 +276,7 @@ class Game:
         self._last_ratio = None
 
         hand_px = None
-        if self.state in (State.PLAY, State.WIN, State.CONSENT) and not self.mouse_mode \
-                and self.hand_tracker is not None:
+        if self.state is not State.COUNTDOWN and not self.mouse_mode and self.hand_tracker is not None:
             pts = self.hand_tracker.detect(frame)
             if pts is not None:
                 hand_px = [(x * self.W, y * self.H) for x, y in pts]
@@ -267,73 +309,83 @@ class Game:
             c = ((p0[0] + p1[0]) // 2, max(min_ring_y, p0[1] - 30))
             R.draw_progress_ring(canvas, c, 18, progress)
 
-    def _attract(self, canvas, frame, hand_px, now):
-        faces, box = self._detect_one_face(frame)
-        cooling = now < self._cooldown_until
-        progress = 0.0
-        if box is not None and not cooling:
-            x, y, w, h = box
-            c = (x + w / 2, y + h / 2)
-            if self._prev_face is not None:
-                pc = self._prev_face
-                jump = math.hypot(c[0] - pc[0], c[1] - pc[1]) / max(w, h)
-                if jump > self.cfg.face_steady_tolerance:
-                    self._steady_since = now
-            if self._steady_since is None:
-                self._steady_since = now
-            self._prev_face = c
-            self.face_box = box
-            progress = (now - self._steady_since) / self.cfg.face_steady_seconds
-        else:
-            self._prev_face = None
-            self._steady_since = None
+    def start_buttons(self) -> dict[str, R.Rect]:
+        """Grid-size picker (one button per choice) + the big START button."""
+        choices = self.cfg.grid_choices
+        bw, bh = int(min(self.W * 0.11, 150)), int(self.H * 0.085)
+        gap = int(bw * 0.18)
+        total = len(choices) * bw + (len(choices) - 1) * gap
+        x0, y = (self.W - total) // 2, int(self.H * 0.55)
+        out = {f"g{n}": R.Rect(x0 + i * (bw + gap), y, bw, bh) for i, n in enumerate(choices)}
+        sw = int(min(self.W * 0.3, 380))
+        out["start"] = R.Rect((self.W - sw) // 2, int(self.H * 0.69), sw, int(self.H * 0.14))
+        return out
 
-        band_bottom = self.top + int(self.H * 0.13)
+    def _attract(self, canvas, frame, hand_px, now):
+        """Start screen: live camera, grid picker, big START button. Waits for the player."""
+        _, cursor, pressed, click = self._pointer_events(hand_px)
+        buttons = self.start_buttons()
+        hovered = self._hit(buttons, cursor)
+        if click is not None:
+            chosen = self._hit(buttons, click)
+        else:
+            chosen = None if self.mouse_mode else self._update_hold(hovered, pressed, now)
+        if chosen == "start":
+            self._start_countdown()
+            self._countdown(canvas, frame, None, now, detect=False)
+            return
+        if chosen:
+            self.set_grid(int(chosen[1:]))
+
+        R.dim(canvas, 0.2)
+        band_bottom = self.top + int(self.H * 0.17)
         R.fill_rect_alpha(canvas, 0, 0, self.W, band_bottom, R.DARK, 0.55)
-        if box is not None:
-            self._draw_face_box(canvas, box, frame.shape, R.GRAY if cooling else R.GREEN,
-                                None if cooling else min(1.0, progress), min_ring_y=band_bottom + 26)
         R.draw_text(canvas, "GDG Face Puzzle", (self.W / 2, self.top + self.H * 0.05), 1.8, R.WHITE, 3)
         for i, c in enumerate(R.GOOGLE_COLORS):                 # small colour bar
             bw = int(self.W * 0.06)
             x0 = self.W // 2 - 2 * bw + i * bw
             y0 = self.top + int(self.H * 0.095)
             cv2.rectangle(canvas, (x0, y0), (x0 + bw, y0 + 7), c, -1)
-        if cooling:
-            msg = f"Next player in {math.ceil(self._cooldown_until - now)}..."
-        elif self.face_detector is None:
-            msg = "Press SPACE to start"
-        elif len(faces) > 1:
-            msg = "One face at a time, please"
-        elif box is not None:
-            msg = "Hold still..."
-        else:
-            msg = "Show your face to start"
-        R.draw_text(canvas, msg, (self.W / 2, self.H * 0.74), 1.3, R.YELLOW, 2)
-        R.draw_text(canvas, f"{self.grid_size}x{self.grid_size} puzzle", (self.W / 2, self.H * 0.80),
-                    0.7, R.WHITE, 1)
-        if box is not None and progress >= 1.0:
-            self._start_countdown(manual=False)
+        hint = "Click START or press Space" if self.mouse_mode else "Pinch-hold START or press Space"
+        R.draw_text(canvas, hint, (self.W / 2, self.top + self.H * 0.14), 0.75, R.YELLOW, 2)
 
-    def _start_countdown(self, manual: bool) -> None:
+        first = buttons[f"g{self.cfg.grid_choices[0]}"]
+        R.draw_text(canvas, "Puzzle size", (self.W / 2, first.y - 22), 0.75, R.WHITE, 2)
+        for n in self.cfg.grid_choices:
+            key = f"g{n}"
+            R.draw_choice(canvas, buttons[key], f"{n}x{n}", n == self.grid_size,
+                          self.hold_progress(key, now), hovered == key)
+        R.draw_text(canvas, "keys 2-5 change the size", (self.W / 2, first.y + first.h + 18), 0.5, R.WHITE, 1)
+        R.draw_button(canvas, buttons["start"], "START", R.GREEN, self.hold_progress("start", now),
+                      hovered == "start", scale=1.9)
+        self._draw_hand_and_cursor(canvas, hand_px, cursor, pressed)
+
+    def _start_countdown(self) -> None:
         self.state = State.COUNTDOWN
-        self._manual_start = manual or self.face_detector is None
-        self.countdown_start = self.clock()
-        self._last_face_seen = self.countdown_start
+        self.countdown_start = None          # set on the first countdown frame (keys arrive between frames)
+        self.face_box = None
+        self._last_face_at = -math.inf
+        self._hold_button = None
+        self.tracker.reset()
+        if self.face_detector is None:
+            self._toast("Face model not available - the centre of the image is used", self.cfg.countdown_seconds)
 
-    def _countdown(self, canvas, frame, hand_px, now):
-        if not self._manual_start:
+    def _countdown(self, canvas, frame, hand_px, now, detect: bool = True):
+        """3-2-1 while tracking the face; at 0 capture it, or go back if no face was seen."""
+        if self.countdown_start is None:
+            self.countdown_start = now
+        if detect and self.face_detector is not None:
             _, box = self._detect_one_face(frame)
             if box is not None:
                 self.face_box = box
-                self._last_face_seen = now
+                self._last_face_at = now
                 self._draw_face_box(canvas, box, frame.shape, R.YELLOW)
-            elif now - self._last_face_seen > 1.0:              # walked away: start over
-                self.restart()
-                self._toast("Face lost - try again", 1.5, R.YELLOW)
-                return
         remaining = self.cfg.countdown_seconds - (now - self.countdown_start)
         if remaining <= 0:
+            if self.face_detector is not None and now - self._last_face_at > self.cfg.capture_face_max_age:
+                self.restart()                                   # no face at capture time: nothing captured
+                self._toast("No face detected - please try again", self.cfg.saved_message_seconds, R.YELLOW)
+                return
             self._capture(frame, now)
             self._play(canvas, frame, None, now)
             return
@@ -341,13 +393,13 @@ class Game:
         frac = remaining - math.floor(remaining) if remaining % 1 else 1.0
         scale = 4.0 + 2.5 * frac                                # each number shrinks in
         R.draw_text(canvas, str(n), (self.W / 2, self.H / 2), scale, R.WHITE, 10)
-        R.draw_text(canvas, "Get ready!", (self.W / 2, self.H * 0.85), 1.4, R.YELLOW, 2)
+        R.draw_text(canvas, "Get ready! Look at the camera", (self.W / 2, self.H * 0.85), 1.2, R.YELLOW, 2)
 
     def _capture(self, frame, now) -> None:
         H, W = frame.shape[:2]
         if self.face_box is not None:
             crop = crop_square(frame, self.face_box, self.cfg.face_margin)
-        else:                                                   # manual start without a face
+        else:                                                   # no face model: centre crop
             side = int(min(W, H) * 0.85)
             crop = frame[(H - side) // 2:(H - side) // 2 + side, (W - side) // 2:(W - side) // 2 + side].copy()
         n = self.grid_size
@@ -361,7 +413,7 @@ class Game:
         self.tracker.reset()
 
     def _play(self, canvas, frame, hand_px, now):
-        events, cursor, pressed = self._pointer_events(hand_px)
+        events, cursor, pressed, _ = self._pointer_events(hand_px)
         swapped = False
         for ev in events:
             swapped |= self.drag.update(self.puzzle, self.board, ev, cursor)
@@ -417,7 +469,7 @@ class Game:
 
     def _win(self, canvas, frame, hand_px, now):
         t = now - self.win_start
-        events, cursor, pressed = self._pointer_events(hand_px)   # keep the tracker in sync
+        _, cursor, pressed, _ = self._pointer_events(hand_px)     # keep the tracker in sync
         R.dim(canvas, 0.55)
         R.draw_board(canvas, self.puzzle, self.board, solved_glow=0.5 + 0.5 * math.sin(t * 6))
         self._confetti.draw(canvas, t)
@@ -444,25 +496,16 @@ class Game:
                 "no": R.Rect(x, int(self.H * 0.61), bw, bh)}
 
     def _consent(self, canvas, frame, hand_px, now):
-        events, cursor, pressed = self._pointer_events(hand_px)
+        _, cursor, pressed, click = self._pointer_events(hand_px)
         buttons = self.consent_buttons()
-        hovered = next((k for k, r in buttons.items() if r.contains(cursor)), None)
-
-        if self.mouse_mode:
-            if EventType.GRAB in events and hovered:            # a click answers immediately
-                self._answer_consent(hovered == "yes")
-                return
+        hovered = self._hit(buttons, cursor)
+        if click is not None:                                   # a click answers immediately
+            chosen = self._hit(buttons, click)
         else:
-            if not pressed:
-                self._armed = True                              # must OPEN the hand first
-            if self._armed and pressed and hovered:
-                if self._hold_button != hovered:
-                    self._hold_button, self._hold_start = hovered, now
-                elif now - self._hold_start >= self.cfg.consent_hold_seconds:
-                    self._answer_consent(hovered == "yes")
-                    return
-            else:
-                self._hold_button = None
+            chosen = None if self.mouse_mode else self._update_hold(hovered, pressed, now)
+        if chosen:
+            self._answer_consent(chosen == "yes")
+            return
 
         R.dim(canvas, 0.65)
         fh, fw = self.final_image.shape[:2]
@@ -479,7 +522,7 @@ class Game:
         R.draw_text(canvas, hint, (rx, self.top + self.H * 0.12), 0.65, R.YELLOW, 1)
         R.draw_text(canvas, "(or press Y / N)", (rx, self.top + self.H * 0.17), 0.6, R.WHITE, 1)
         for key, rect in buttons.items():
-            prog = (now - self._hold_start) / self.cfg.consent_hold_seconds if self._hold_button == key else 0
+            prog = self.hold_progress(key, now)
             R.draw_button(canvas, rect, key.upper(), R.GREEN if key == "yes" else R.RED, prog, hovered == key)
         left = self.cfg.consent_timeout_seconds - (now - self.consent_start)
         R.draw_text(canvas, "Nothing is saved unless you choose YES", (rx, self.H * 0.83), 0.5, R.WHITE, 1)
@@ -497,8 +540,7 @@ class Game:
         else:
             self._toast("No answer - photo discarded" if timed_out else "Not saved - photo discarded",
                         self.cfg.saved_message_seconds, R.WHITE)
-        self.restart()
-        self._cooldown_until = self.clock() + self.cfg.next_player_cooldown
+        self.restart()                                          # back to the start screen; waits for START
 
     def save_final(self) -> Path:
         """Write the framed photo. ONLY called after an explicit YES."""

@@ -8,7 +8,7 @@
  *   updates arrive when online but a slow/captive venue network never blocks.
  * Cross-origin requests are never touched (the page's CSP blocks them anyway).
  */
-const VERSION = 'v1';
+const VERSION = 'v2';
 const CACHE = `gdg-puzzle-${VERSION}`;
 const PRECACHE = [
   './',

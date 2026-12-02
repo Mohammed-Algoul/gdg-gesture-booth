@@ -1,6 +1,9 @@
 /**
  * The game state machine (port of face_puzzle/game.py):
- *   ATTRACT -> COUNTDOWN -> PLAY -> WIN -> CONSENT -> ATTRACT
+ *   ATTRACT (start screen) -> COUNTDOWN -> PLAY -> WIN -> CONSENT -> ATTRACT
+ *
+ * Nothing starts on its own: the start screen waits for "ابدأ" (click, Space,
+ * or a ~1 s pinch-hold on the button). It also has the grid-size picker.
  *
  * The Game never opens the camera or touches the page: main.js feeds it a
  * video frame + a timestamp (`step`) and keyboard/pointer events. Detectors,
@@ -70,7 +73,8 @@ export class Game {
    * @param {(blob: Blob, name: string) => void} o.save
    */
   constructor({ canvas, cfg = CONFIG, face = null, hand = null, overlay, liveFrame = null,
-    header = { pillBottom: 0, border: 0 }, rng = makeRng(), nowDate = () => new Date(), save }) {
+    header = { pillBottom: 0, border: 0 }, rng = makeRng(), nowDate = () => new Date(), save,
+    initialGrid = null, onGridChange = () => {} }) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d');
     this.cfg = cfg;
@@ -84,7 +88,8 @@ export class Game {
     this.W = canvas.width;
     this.H = canvas.height;
     this.mouseMode = !hand;
-    this.gridSize = cfg.gridSize;
+    this.gridSize = cfg.gridChoices.includes(initialGrid) ? initialGrid : cfg.gridSize;
+    this.onGridChange = onGridChange;
     this.tracker = new PinchTracker({
       grabThreshold: cfg.pinchGrabThreshold, releaseThreshold: cfg.pinchReleaseThreshold,
       grabFrames: cfg.pinchGrabFrames, releaseFrames: cfg.pinchReleaseFrames,
@@ -99,10 +104,10 @@ export class Game {
     this.toast = null;
     this.fps = 0;
     this.lastT = null;
-    this.cooldownUntil = 0;
     this.lastSavedName = null;
     /** Tests can set this to hand landmarks in canvas pixels (or null) instead of running MediaPipe. */
     this.handOverridePx = undefined;
+    this.now = 0;
     this.resetRound();
     this.state = State.ATTRACT;
   }
@@ -113,25 +118,29 @@ export class Game {
     this.image = null;           // the captured face (square canvas)
     this.finalImage = null;      // framed result
     this.faceBox = null;         // last face box (normalized, already mirrored)
-    this.prevFace = null;
-    this.steadySince = null;
-    this.lastFaceSeen = 0;
-    this.manualStart = false;
+    this.lastFaceAt = -Infinity; // when a face was last seen during the countdown
     this.playStart = this.winStart = this.consentStart = 0;
     this.elapsedFinal = 0;
     this.flashUntil = 0;
-    this.holdButton = null;
+    this.holdButton = null;      // on-screen button currently being pinch-held
     this.holdStart = 0;
-    this.armed = false;
+    this.armed = false;          // a pinch only counts if the hand was OPEN first
     this.lastRatio = null;
     this.drag.reset();
     this.tracker.reset();
     this.confetti = null;
   }
 
+  /** Back to the start screen (discarding the round). It waits there for "ابدأ". */
   restart() {
     this.resetRound();
     this.state = State.ATTRACT;
+  }
+
+  setGrid(n) {
+    if (!this.cfg.gridChoices.includes(n)) return;
+    this.gridSize = n;
+    this.onGridChange(n);
   }
 
   showToast(text, seconds, color = R.WHITE) {
@@ -159,10 +168,10 @@ export class Game {
       this.tracker.reset();
       this.mouse.events = [];
     } else if (k === ' ' && this.state === State.ATTRACT) {
-      this.startCountdown(true);
-    } else if ('23456'.includes(k) && k.length === 1) {
-      this.gridSize = Number(k);
-      this.showToast(T.gridNext(k), 1.5);
+      this.startCountdown();
+    } else if (k.length === 1 && this.cfg.gridChoices.includes(Number(k))) {
+      this.setGrid(Number(k));
+      if (this.state !== State.ATTRACT) this.showToast(T.gridSet(k), 1.5);
     } else if (this.state === State.CONSENT && (k === 'y' || k === 'n')) {
       this.answerConsent(k === 'y');
     }
@@ -176,17 +185,57 @@ export class Game {
     if (type === 'up') { this.mouse.down = false; this.mouse.events.push(EventType.RELEASE); }
   }
 
-  /** Mouse and hand unified: { events, cursor, pressed }. */
+  /**
+   * Mouse and hand unified: { events, cursor, pressed, click }.
+   * `click` = where the mouse button went down this frame. It is reported in
+   * hand mode too, so on-screen buttons can always be clicked.
+   */
   pointerEvents(handPx) {
+    const click = this.mouse.events.includes(EventType.GRAB) ? this.mouse.pos : null;
     if (this.mouseMode) {
       const events = this.mouse.events.length ? this.mouse.events
         : [this.mouse.down ? EventType.DRAG : EventType.NONE];
       this.mouse.events = [];
-      return { events, cursor: this.mouse.pos, pressed: this.mouse.down };
+      return { events, cursor: this.mouse.pos, pressed: this.mouse.down, click };
     }
+    this.mouse.events = [];
     const ev = this.tracker.update(handPx);
     this.lastRatio = ev.ratio;
-    return { events: [ev.type], cursor: ev.cursor, pressed: this.tracker.isGrabbing };
+    return { events: [ev.type], cursor: ev.cursor, pressed: this.tracker.isGrabbing, click };
+  }
+
+  /**
+   * Pinch-hold on on-screen buttons. Returns the button key once it has been
+   * held for buttonHoldSeconds. The hand must open between two activations,
+   * so one long pinch can't trigger two buttons in a row.
+   */
+  updateHold(hovered, pressed, now) {
+    if (!pressed) {
+      // Arm only when the hand is seen clearly OPEN (or out of view). A pinch that
+      // is still closed from the previous screen must not press the next button.
+      if (this.lastRatio === null || this.lastRatio > this.cfg.pinchReleaseThreshold) this.armed = true;
+      this.holdButton = null;
+      return null;
+    }
+    if (!this.armed || !hovered) {
+      this.holdButton = null;
+      return null;
+    }
+    if (this.holdButton !== hovered) {
+      this.holdButton = hovered;
+      this.holdStart = now;
+      return null;
+    }
+    if (now - this.holdStart >= this.cfg.buttonHoldSeconds) {
+      this.armed = false;
+      this.holdButton = null;
+      return hovered;
+    }
+    return null;
+  }
+
+  holdProgress(key, now) {
+    return this.holdButton === key ? (now - this.holdStart) / this.cfg.buttonHoldSeconds : 0;
   }
 
   // ------------------------------------------------------------------ main step
@@ -209,7 +258,7 @@ export class Game {
     ctx.restore();
 
     let handPx = null;
-    if ([State.PLAY, State.WIN, State.CONSENT].includes(this.state) && !this.mouseMode) {
+    if (this.state !== State.COUNTDOWN && !this.mouseMode) {
       if (this.handOverridePx !== undefined) handPx = this.handOverridePx;
       else if (this.hand) {
         const pts = this.hand.detect(source, tMs);
@@ -244,68 +293,96 @@ export class Game {
     if (progress !== null) R.drawRing(ctx, x + w / 2, Math.max(minRingY, y - 30), 18, progress);
   }
 
-  attract(handPx, now, tMs) {
-    const { ctx, W, H } = this;
-    const { faces, box } = this.detectOneFace(tMs);
-    const cooling = now < this.cooldownUntil;
-    let progress = 0;
-    if (box && !cooling) {
-      const c = { x: box.x + box.w / 2, y: (box.y + box.h / 2) * (H / W) };   // same units on both axes
-      const size = Math.max(box.w, box.h * (H / W));
-      if (this.prevFace) {
-        const jump = Math.hypot(c.x - this.prevFace.x, c.y - this.prevFace.y) / size;
-        if (jump > this.cfg.faceSteadyTolerance) this.steadySince = now;
-      }
-      if (this.steadySince === null) this.steadySince = now;
-      this.prevFace = c;
-      this.faceBox = box;
-      progress = (now - this.steadySince) / this.cfg.faceSteadySeconds;
-    } else {
-      this.prevFace = null;
-      this.steadySince = null;
+  /** Start-screen buttons: grid picker (2x2 first on the RIGHT, RTL) + the big start button. */
+  startButtons() {
+    const { W, H } = this;
+    const choices = this.cfg.gridChoices;
+    const bw = Math.round(Math.min(W * 0.11, 150));
+    const bh = Math.round(H * 0.085);
+    const gap = Math.round(bw * 0.18);
+    const total = choices.length * bw + (choices.length - 1) * gap;
+    const y = Math.round(H * 0.55);
+    const out = {};
+    choices.forEach((n, i) => {
+      out[`g${n}`] = { x: Math.round(W / 2 + total / 2 - (i + 1) * bw - i * gap), y, w: bw, h: bh };
+    });
+    const sw = Math.round(Math.min(W * 0.3, 380));
+    out.start = { x: Math.round((W - sw) / 2), y: Math.round(H * 0.69), w: sw, h: Math.round(H * 0.14) };
+    return out;
+  }
+
+  static hit(buttons, p) {
+    if (!p) return null;
+    for (const [k, r] of Object.entries(buttons)) {
+      if (p.x >= r.x && p.x < r.x + r.w && p.y >= r.y && p.y < r.y + r.h) return k;
     }
+    return null;
+  }
 
-    const bandBottom = this.top + Math.round(H * 0.13);
+  /** ATTRACT = start screen: live camera, grid picker, big "ابدأ" button. Waits for the player. */
+  attract(handPx, now) {
+    const { ctx, W, H } = this;
+    const { cursor, pressed, click } = this.pointerEvents(handPx);
+    const buttons = this.startButtons();
+    const hovered = Game.hit(buttons, cursor);
+    const chosen = click ? Game.hit(buttons, click) : (this.mouseMode ? null : this.updateHold(hovered, pressed, now));
+    if (chosen === 'start') {
+      this.startCountdown();
+      this.countdown(null, now, null);
+      return;
+    }
+    if (chosen) this.setGrid(Number(chosen.slice(1)));
+
+    R.dim(ctx, W, H, 0.2);
+    const bandBottom = this.top + Math.round(H * 0.17);
     R.fillRect(ctx, 0, 0, W, bandBottom, R.DARK, 0.55);
-    if (box) this.drawFaceBox(box, cooling ? R.GRAY : GOOGLE.green, cooling ? null : Math.min(1, progress), bandBottom + 26);
     R.drawText(ctx, 'GDG Face Puzzle', W / 2, this.top + H * 0.05, { size: 54 });
-    const bw = Math.round(W * 0.06);
-    R.COLORS.forEach((c, i) => R.fillRect(ctx, W / 2 - 2 * bw + i * bw, this.top + Math.round(H * 0.095), bw, 7, c));
+    const cw = Math.round(W * 0.06);
+    R.COLORS.forEach((c, i) => R.fillRect(ctx, W / 2 - 2 * cw + i * cw, this.top + Math.round(H * 0.095), cw, 7, c));
+    R.drawText(ctx, this.mouseMode ? T.startHintMouse : T.startHintHand, W / 2, this.top + H * 0.14,
+      { size: 22, color: GOOGLE.yellow, weight: 600 });
 
-    let msg;
-    if (cooling) msg = T.nextPlayer(Math.ceil(this.cooldownUntil - now));
-    else if (!this.face) msg = T.pressSpace;
-    else if (faces.length > 1) msg = T.oneFace;
-    else if (box) msg = T.holdStill;
-    else msg = T.showFace;
-    R.drawText(ctx, msg, W / 2, H * 0.74, { size: 40, color: GOOGLE.yellow });
-    R.drawText(ctx, T.gridLabel(this.gridSize), W / 2, H * 0.80, { size: 22, weight: 600 });
-    if (box && progress >= 1) this.startCountdown(false);
+    const first = buttons[`g${this.cfg.gridChoices[0]}`];
+    R.drawText(ctx, T.gridTitle, W / 2, first.y - 24, { size: 22, weight: 700 });
+    for (const n of this.cfg.gridChoices) {
+      const key = `g${n}`;
+      R.drawChoice(ctx, buttons[key], `${n}×${n}`, n === this.gridSize, this.holdProgress(key, now), hovered === key);
+    }
+    R.drawText(ctx, T.gridKeys, W / 2, first.y + first.h + 18, { size: 15, weight: 600, color: '#dddddd' });
+    R.drawButton(ctx, buttons.start, T.start, GOOGLE.green, this.holdProgress('start', now), hovered === 'start', 58);
+    this.drawHandAndCursor(handPx, cursor, pressed);
   }
 
-  startCountdown(manual) {
+  startCountdown() {
     this.state = State.COUNTDOWN;
-    this.manualStart = manual || !this.face;
-    this.countdownStart = this.now ?? 0;
-    this.lastFaceSeen = this.countdownStart;
+    this.countdownStart = null;          // set on the first countdown frame (keys arrive between frames)
+    this.faceBox = null;
+    this.lastFaceAt = -Infinity;
+    this.holdButton = null;
+    this.tracker.reset();
+    if (!this.face) this.showToast(T.noFaceModel, this.cfg.countdownSeconds);
   }
 
+  /** 3-2-1 while tracking the face; at 0 capture it, or go back if no face was seen. */
   countdown(handPx, now, tMs) {
     const { ctx, W, H } = this;
-    if (!this.manualStart) {
+    if (this.countdownStart === null) this.countdownStart = now;
+    if (this.face && tMs !== null) {
       const { box } = this.detectOneFace(tMs);
       if (box) {
         this.faceBox = box;
-        this.lastFaceSeen = now;
+        this.lastFaceAt = now;
         this.drawFaceBox(box, GOOGLE.yellow);
-      } else if (now - this.lastFaceSeen > 1.0) {             // walked away: start over
-        this.restart();
-        this.showToast(T.faceLost, 1.5, GOOGLE.yellow);
-        return;
       }
     }
     const remaining = this.cfg.countdownSeconds - (now - this.countdownStart);
     if (remaining <= 0) {
+      if (this.face && now - this.lastFaceAt > this.cfg.captureFaceMaxAge) {
+        this.restart();                                 // no face at capture time: nothing captured
+        this.showToast(T.noFace, this.cfg.toastSeconds, GOOGLE.yellow);
+        this.attract(null, now);
+        return;
+      }
       this.capture(now);
       this.play(null, now);
       return;
@@ -313,7 +390,7 @@ export class Game {
     const n = Math.ceil(remaining);
     const frac = remaining - Math.floor(remaining) || 1;
     R.drawText(ctx, String(n), W / 2, H / 2, { size: Math.round(130 + 80 * frac), weight: 800 });
-    R.drawText(ctx, T.getReady, W / 2, H * 0.85, { size: 44, color: GOOGLE.yellow });
+    R.drawText(ctx, T.getReady, W / 2, H * 0.85, { size: 40, color: GOOGLE.yellow });
   }
 
   capture(now) {
@@ -323,10 +400,10 @@ export class Game {
     if (this.cfg.mirror) { c.translate(vw, 0); c.scale(-1, 1); }
     c.drawImage(this.source, 0, 0, vw, vh);
     let crop;
-    if (this.faceBox && !this.manualStart) {
+    if (this.faceBox) {
       crop = cropSquare(vw, vh, { x: this.faceBox.x * vw, y: this.faceBox.y * vh,
         w: this.faceBox.w * vw, h: this.faceBox.h * vh }, this.cfg.faceMargin);
-    } else {                                           // manual start: centre crop
+    } else {                                           // no face model: centre crop
       const side = Math.round(Math.min(vw, vh) * 0.85);
       crop = { x: Math.round((vw - side) / 2), y: Math.round((vh - side) / 2), side };
     }
@@ -446,24 +523,13 @@ export class Game {
 
   consent(handPx, now) {
     const { ctx, W, H } = this;
-    const { events, cursor, pressed } = this.pointerEvents(handPx);
+    const { cursor, pressed, click } = this.pointerEvents(handPx);
     const buttons = this.consentButtons();
-    const inside = (r) => cursor && cursor.x >= r.x && cursor.x < r.x + r.w && cursor.y >= r.y && cursor.y < r.y + r.h;
-    const hovered = inside(buttons.yes) ? 'yes' : inside(buttons.no) ? 'no' : null;
-
-    if (this.mouseMode) {
-      if (events.includes(EventType.GRAB) && hovered) { this.answerConsent(hovered === 'yes'); return; }
-    } else {
-      if (!pressed) this.armed = true;                  // must OPEN the hand first
-      if (this.armed && pressed && hovered) {
-        if (this.holdButton !== hovered) {
-          this.holdButton = hovered;
-          this.holdStart = now;
-        } else if (now - this.holdStart >= this.cfg.consentHoldSeconds) {
-          this.answerConsent(hovered === 'yes');
-          return;
-        }
-      } else this.holdButton = null;
+    const hovered = Game.hit(buttons, cursor);
+    const chosen = click ? Game.hit(buttons, click) : (this.mouseMode ? null : this.updateHold(hovered, pressed, now));
+    if (chosen) {
+      this.answerConsent(chosen === 'yes');
+      return;
     }
 
     R.dim(ctx, W, H, 0.65);
@@ -485,7 +551,7 @@ export class Game {
     R.drawText(ctx, this.mouseMode ? T.hintMouse : T.hintHand, rx, this.top + H * 0.12, { size: 22, color: GOOGLE.yellow, weight: 600 });
     R.drawText(ctx, T.hintKeys, rx, this.top + H * 0.17, { size: 18, weight: 600 });
     for (const [key, r] of Object.entries(buttons)) {
-      const prog = this.holdButton === key ? (now - this.holdStart) / this.cfg.consentHoldSeconds : 0;
+      const prog = this.holdProgress(key, now);
       R.drawButton(ctx, r, key === 'yes' ? T.yes : T.no, key === 'yes' ? GOOGLE.green : GOOGLE.red, prog, hovered === key);
     }
     const left = this.cfg.consentTimeoutSeconds - (now - this.consentStart);
@@ -507,8 +573,7 @@ export class Game {
     } else {
       this.showToast(timedOut ? T.noAnswer : T.notSaved, this.cfg.toastSeconds);
     }
-    this.restart();
-    this.cooldownUntil = this.now + this.cfg.nextPlayerCooldown;
+    this.restart();                                    // back to the start screen; waits for "ابدأ"
   }
 
   // ------------------------------------------------------------------ overlay

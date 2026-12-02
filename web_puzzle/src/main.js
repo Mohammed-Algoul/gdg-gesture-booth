@@ -15,6 +15,11 @@ const overlay = $('overlay');
 const TEST = new URLSearchParams(location.search).has('test');
 
 let game = null;
+const GRID_KEY = 'gdgFacePuzzle.gridSize';
+const storage = {                                         // localStorage can throw (privacy modes)
+  get: (k) => { try { return localStorage.getItem(k); } catch { return null; } },
+  set: (k, v) => { try { localStorage.setItem(k, v); } catch { /* ignore */ } },
+};
 let stream = null;
 let running = false;
 
@@ -110,11 +115,13 @@ async function boot() {
   game = new Game({
     canvas, cfg: CONFIG, face: detectors.face, hand: detectors.hand,
     overlay: photoFrame, liveFrame, header: headerMetrics(W, H), save: download,
+    // the grid size chosen by the last player is remembered (also across reloads)
+    initialGrid: Number(storage.get(GRID_KEY)), onGridChange: (n) => storage.set(GRID_KEY, String(n)),
   });
   if (detectors.errors.length) {
     $('banner').hidden = false;
     $('banner').textContent = detectors.hand
-      ? 'تعذّر تحميل نموذج الوجه — اضغط Space لبدء جولة يدويًا.'
+      ? 'تعذّر تحميل نموذج الوجه — سيتم التقاط وسط الصورة بدل الوجه.'
       : 'تعذّر تحميل نموذج اليد — اللعب بالماوس فقط (M).';
   }
 

@@ -252,12 +252,24 @@ def draw_board(img: np.ndarray, puzzle: Puzzle, board: Rect, hover_pos: int | No
 # Buttons, rings, confetti
 # ----------------------------------------------------------------------------
 def draw_button(img: np.ndarray, r: Rect, label: str, color, progress: float = 0.0,
-                hovered: bool = False) -> None:
+                hovered: bool = False, scale: float = 1.4) -> None:
     fill_rect_alpha(img, r.x, r.y, r.w, r.h, color, 0.9 if hovered else 0.65)
     if progress > 0:                                         # fills left -> right while holding
         fill_rect_alpha(img, r.x, r.y, int(r.w * min(1.0, progress)), r.h, WHITE, 0.45)
     cv2.rectangle(img, (r.x, r.y), (r.x + r.w, r.y + r.h), WHITE, 4 if hovered else 2, cv2.LINE_AA)
-    draw_text(img, label, r.center, 1.4, WHITE, 3)
+    draw_text(img, label, r.center, scale, WHITE, 3)
+
+
+def draw_choice(img: np.ndarray, r: Rect, label: str, selected: bool, progress: float = 0.0,
+                hovered: bool = False) -> None:
+    """Grid-size choice: the selected one is solid GDG blue with a thick white border."""
+    fill_rect_alpha(img, r.x, r.y, r.w, r.h, BLUE if selected else DARK,
+                    0.95 if selected else (0.85 if hovered else 0.65))
+    if progress > 0:
+        fill_rect_alpha(img, r.x, r.y, int(r.w * min(1.0, progress)), r.h, WHITE, 0.4)
+    border = WHITE if selected else (YELLOW if hovered else GRAY)
+    cv2.rectangle(img, (r.x, r.y), (r.x + r.w, r.y + r.h), border, 4 if selected else 2, cv2.LINE_AA)
+    draw_text(img, label, r.center, 0.95, WHITE, 3 if selected else 2)
 
 
 def draw_progress_ring(img: np.ndarray, center, radius: int, progress: float, color=GREEN) -> None:

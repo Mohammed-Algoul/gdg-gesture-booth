@@ -21,7 +21,7 @@ from config import CONFIG, Config
 def parse_args(cfg: Config) -> Config:
     ap = argparse.ArgumentParser(description="GDG Face Puzzle")
     ap.add_argument("--camera", type=int, help=f"camera index (default {cfg.camera_index})")
-    ap.add_argument("--grid", type=int, choices=range(2, 7), metavar="2-6", help="grid size N (NxN)")
+    ap.add_argument("--grid", type=int, choices=range(2, 6), metavar="2-5", help="initial grid size N (NxN)")
     ap.add_argument("--width", type=int, help="camera width, e.g. 640")
     ap.add_argument("--height", type=int, help="camera height, e.g. 480")
     ap.add_argument("--backend", choices=["auto", "dshow", "msmf", "avfoundation", "any"])

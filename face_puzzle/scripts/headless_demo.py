@@ -98,13 +98,24 @@ class Demo:
 
     def run(self) -> None:
         g = self.game
-        print("ATTRACT")
-        self.tick(2)
-        self.tick(int(FPS * 0.5))
-        self.snap("01_attract.png")
-        while g.state is State.ATTRACT:
-            self.tick()
+        print("START SCREEN (waits for START)")
+        self.tick(int(FPS * 2))
+        assert g.state is State.ATTRACT, "must not start automatically"
+        b = g.start_buttons()
+        self.hand_at(b["g4"].center, 0.85)
+        self.move(b["g4"].center, 10, 0.85)
+        self.move(b["g4"].center, int(FPS * 0.7), 0.08)      # pinch-hold on 4x4 (in progress)
+        self.snap("01_start_screen.png")
+        self.move(b["g4"].center, int(FPS * 0.5), 0.08)
+        assert g.grid_size == 4
+        self.move(b["g3"].center, 12, 0.85)                  # back to 3x3
+        self.move(b["g3"].center, int(FPS * 1.2), 0.08)
+        assert g.grid_size == 3
+        self.move(b["start"].center, 15, 0.85)
+        self.move(b["start"].center, int(FPS * 1.2), 0.08)    # pinch-hold START
+        self.hand.pts_px = None
         print("COUNTDOWN")
+        assert g.state is State.COUNTDOWN
         self.tick(int(FPS * 0.4))
         self.snap("02_countdown.png")
         while g.state is State.COUNTDOWN:
@@ -146,7 +157,9 @@ class Demo:
         print(f"  saved (after YES): {g.last_saved.name}")
         self.hand.pts_px = None
         self.tick(3)
-        self.snap("08_back_to_attract.png")
+        self.snap("08_back_to_start.png")
+        self.tick(int(FPS * 5))
+        assert g.state is State.ATTRACT, "a new round must wait for START"
 
 
 def checkerboard_preview(bgra: np.ndarray) -> np.ndarray:

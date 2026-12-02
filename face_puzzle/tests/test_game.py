@@ -37,9 +37,9 @@ def run(game, frame, clock, seconds):
 
 
 def to_play(game, frame, clock):
-    run(game, frame, clock, 0.5)
-    assert game.state is State.ATTRACT                   # not steady long enough yet
-    run(game, frame, clock, 0.7)
+    run(game, frame, clock, 2.0)
+    assert game.state is State.ATTRACT                   # never starts on its own
+    game.handle_key(ord(" "))                            # START
     assert game.state is State.COUNTDOWN
     run(game, frame, clock, game.cfg.countdown_seconds + 0.1)
     assert game.state is State.PLAY
@@ -132,19 +132,6 @@ def test_consent_timeout_saves_nothing(setup):
     assert not cfg.output_dir.exists()
 
 
-def test_cooldown_prevents_instant_restart(setup):
-    cfg, game, frame, clock, _ = setup
-    game.mouse_mode = True
-    to_play(game, frame, clock)
-    solve_with_mouse(game, frame, clock)
-    run(game, frame, clock, cfg.win_animation_seconds + 0.1)
-    game.handle_key(ord("n"))
-    run(game, frame, clock, cfg.next_player_cooldown - 0.5)
-    assert game.state is State.ATTRACT                   # same face still there, but cooling down
-    run(game, frame, clock, 2.0)
-    assert game.state is State.COUNTDOWN
-
-
 def test_hand_pinch_drag_swaps_and_pinch_hold_yes(setup):
     cfg, game, frame, clock, hand = setup
     to_play(game, frame, clock)
@@ -172,9 +159,9 @@ def test_hand_pinch_drag_swaps_and_pinch_hold_yes(setup):
     assert game.state is State.CONSENT
     yes = game.consent_buttons()["yes"].center
     hand_at(yes, 0.85, 10)
-    hand_at(yes, 0.08, int(cfg.consent_hold_seconds * 0.5 * 30))
+    hand_at(yes, 0.08, int(cfg.button_hold_seconds * 0.5 * 30))
     assert game.state is State.CONSENT                   # half the hold time: not yet
-    hand_at(yes, 0.08, int(cfg.consent_hold_seconds * 0.6 * 30) + 2)
+    hand_at(yes, 0.08, int(cfg.button_hold_seconds * 0.6 * 30) + 2)
     assert game.state is State.ATTRACT
     assert len(list(cfg.output_dir.glob("*.png"))) == 1
 
@@ -188,7 +175,7 @@ def test_pinch_already_held_when_consent_opens_does_not_count(setup):
     game.mouse_mode = False
     yes = game.consent_buttons()["yes"].center
     hand.pts_px = synthetic_hand(yes[0], yes[1], 110, 0.08)   # pinching through WIN -> CONSENT
-    run(game, frame, clock, cfg.win_animation_seconds + 0.1 + cfg.consent_hold_seconds * 2)
+    run(game, frame, clock, cfg.win_animation_seconds + 0.1 + cfg.button_hold_seconds * 2)
     assert game.state is State.CONSENT
     assert not cfg.output_dir.exists()
 
@@ -208,7 +195,7 @@ def test_keys_quit_and_fullscreen(setup):
     assert game.handle_key(-1) is None
 
 
-def test_grid_size_key_applies_next_round(setup):
+def test_grid_size_key_sets_the_next_round(setup):
     cfg, game, frame, clock, _ = setup
     game.handle_key(ord("4"))
     to_play(game, frame, clock)
@@ -234,7 +221,7 @@ def test_no_hand_model_forces_mouse_mode(tmp_path):
     assert g.mouse_mode
 
 
-def test_space_starts_without_face_detector(tmp_path):
+def test_start_without_face_model_captures_centre(tmp_path):
     cfg = Config(output_dir=tmp_path)
     frame, _ = synthetic_camera_frame()
     clock = SimClock()
@@ -278,3 +265,131 @@ def test_face_search_square_crop():
     assert square_crop(1280, 720) == (280, 0, 720)      # landscape: centred
     assert square_crop(640, 800) == (0, 0, 640)         # portrait: top-aligned
     assert square_crop(640, 480) == (80, 0, 480)
+
+
+# ---------------------------------------------------------------- start screen
+def hand_at(game, frame, clock, hand, p, ratio, seconds):
+    for _ in range(max(1, int(seconds / DT))):
+        hand.pts_px = synthetic_hand(p[0], p[1], 110, ratio) if p else None
+        run(game, frame, clock, DT)
+
+
+def test_never_starts_automatically_with_a_steady_face(setup):
+    cfg, game, frame, clock, _ = setup
+    run(game, frame, clock, 10)
+    assert game.state is State.ATTRACT
+
+
+def test_mouse_click_on_start_works_in_hand_mode(setup):
+    cfg, game, frame, clock, _ = setup
+    assert not game.mouse_mode
+    x, y = game.start_buttons()["start"].center
+    game.on_mouse(cv2.EVENT_LBUTTONDOWN, x, y)
+    run(game, frame, clock, DT)
+    assert game.state is State.COUNTDOWN
+
+
+def test_pinch_hold_on_start_needs_open_hand_then_about_a_second(setup):
+    cfg, game, frame, clock, hand = setup
+    start = game.start_buttons()["start"].center
+    hand_at(game, frame, clock, hand, start, 0.08, 2)        # appears already pinched: not armed
+    assert game.state is State.ATTRACT
+    hand_at(game, frame, clock, hand, start, 0.85, 0.3)      # open: armed
+    hand_at(game, frame, clock, hand, start, 0.08, cfg.button_hold_seconds * 0.6)
+    assert game.state is State.ATTRACT
+    assert game.hold_progress("start", clock()) > 0.3
+    hand_at(game, frame, clock, hand, start, 0.08, cfg.button_hold_seconds * 0.6)
+    assert game.state is State.COUNTDOWN
+
+
+def test_grid_picker_keys_click_and_pinch_hold(setup):
+    cfg, game, frame, clock, hand = setup
+    run(game, frame, clock, DT)
+    game.handle_key(ord("4"))
+    assert game.grid_size == 4
+    game.handle_key(ord("6"))                                # not offered
+    assert game.grid_size == 4
+    x, y = game.start_buttons()["g2"].center
+    game.on_mouse(cv2.EVENT_LBUTTONDOWN, x, y)
+    run(game, frame, clock, DT)
+    game.on_mouse(cv2.EVENT_LBUTTONUP, x, y)
+    assert game.grid_size == 2
+    g5 = game.start_buttons()["g5"].center
+    hand_at(game, frame, clock, hand, g5, 0.85, 0.3)
+    hand_at(game, frame, clock, hand, g5, 0.08, cfg.button_hold_seconds + 0.2)
+    assert game.grid_size == 5
+    assert game.state is State.ATTRACT                       # choosing a size never starts a round
+    game.handle_key(ord(" "))
+    run(game, frame, clock, cfg.countdown_seconds + 0.2)
+    assert game.puzzle.n == 5
+
+
+def test_grid_choice_is_remembered_for_the_next_player(setup):
+    cfg, game, frame, clock, _ = setup
+    game.mouse_mode = True
+    game.handle_key(ord("4"))
+    to_play(game, frame, clock)
+    solve_with_mouse(game, frame, clock)
+    run(game, frame, clock, cfg.win_animation_seconds + 0.1)
+    game.handle_key(ord("n"))
+    assert game.state is State.ATTRACT and game.grid_size == 4
+
+
+def test_no_face_at_capture_goes_back_without_capturing(setup):
+    cfg, game, frame, clock, _ = setup
+    game.face_detector.box = None
+    game.handle_key(ord(" "))
+    run(game, frame, clock, cfg.countdown_seconds + 0.3)
+    assert game.state is State.ATTRACT
+    assert game.puzzle is None
+    assert game.toast.text == "No face detected - please try again"
+    run(game, frame, clock, 5)
+    assert game.state is State.ATTRACT                      # and waits there
+
+
+def test_face_gone_at_the_end_of_the_countdown_is_rejected(setup):
+    cfg, game, frame, clock, _ = setup
+    box = game.face_detector.box
+    game.handle_key(ord(" "))
+    run(game, frame, clock, 1.0)
+    game.face_detector.box = None
+    run(game, frame, clock, cfg.countdown_seconds)
+    assert game.state is State.ATTRACT
+    game.face_detector.box = box
+
+
+def test_face_appearing_late_in_the_countdown_is_fine(setup):
+    cfg, game, frame, clock, _ = setup
+    box = game.face_detector.box
+    game.face_detector.box = None
+    game.handle_key(ord(" "))
+    run(game, frame, clock, cfg.countdown_seconds - 0.4)
+    game.face_detector.box = box
+    run(game, frame, clock, 0.6)
+    assert game.state is State.PLAY
+
+
+def test_after_yes_start_screen_waits_and_held_pinch_does_not_press_start(setup):
+    cfg, game, frame, clock, hand = setup
+    game.mouse_mode = True
+    to_play(game, frame, clock)
+    solve_with_mouse(game, frame, clock)
+    game.mouse_mode = False
+    run(game, frame, clock, cfg.win_animation_seconds + 0.1)
+    yes = game.consent_buttons()["yes"].center
+    hand_at(game, frame, clock, hand, yes, 0.85, 0.3)
+    hand_at(game, frame, clock, hand, yes, 0.08, cfg.button_hold_seconds + 0.2)
+    assert len(list(cfg.output_dir.glob("*.png"))) == 1
+    assert game.state is State.ATTRACT
+    hand_at(game, frame, clock, hand, game.start_buttons()["start"].center, 0.08, 3)   # same pinch
+    assert game.state is State.ATTRACT
+    hand.pts_px = None
+    run(game, frame, clock, 10)
+    assert game.state is State.ATTRACT
+
+
+def test_start_buttons_layout(setup):
+    _, game, *_ = setup
+    b = game.start_buttons()
+    assert b["g2"].x < b["g3"].x < b["g4"].x < b["g5"].x       # left to right (English UI)
+    assert b["start"].y > b["g2"].y + b["g2"].h

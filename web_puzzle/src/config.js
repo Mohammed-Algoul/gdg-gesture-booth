@@ -16,7 +16,8 @@ export const PATHS = Object.freeze({
 
 export const CONFIG = Object.freeze({
   // Puzzle
-  gridSize: 3,                 // N x N (2..6); keys 2-6 change it for the next round
+  gridSize: 3,                 // default N x N; the start screen offers GRID_CHOICES
+  gridChoices: [2, 3, 4, 5],   // picker buttons + keys 2-5 (the last choice is remembered)
   puzzleSize: 480,             // captured face crop is resized to this (px, square)
   faceMargin: 0.40,            // extra space around the face box on every side
 
@@ -24,13 +25,12 @@ export const CONFIG = Object.freeze({
   mirror: true,
   displayHeight: 720,          // canvas height; width follows the camera aspect
 
-  // Face trigger
+  // Start + capture (nothing starts automatically: the player presses "ابدأ")
   faceMinConfidence: 0.6,
   faceMinSize: 0.18,           // fraction of frame height
-  faceSteadySeconds: 1.0,
-  faceSteadyTolerance: 0.25,   // max centre jump per frame, as a fraction of face size
   countdownSeconds: 3,
-  nextPlayerCooldown: 4.0,
+  captureFaceMaxAge: 0.5,      // at capture time a face must have been seen within this many seconds
+  buttonHoldSeconds: 1.0,      // pinch-hold on any on-screen button (start, grid size, YES/NO)
 
   // Hand / pinch (ratio = thumb-index distance / hand size)
   pinchGrabThreshold: 0.28,    // below -> grab
@@ -43,7 +43,6 @@ export const CONFIG = Object.freeze({
 
   // Win / consent
   winAnimationSeconds: 2.2,
-  consentHoldSeconds: 1.0,
   consentTimeoutSeconds: 30,
   toastSeconds: 2.5,
 
@@ -71,14 +70,14 @@ export function arMoves(n) {
 
 /** Arabic UI strings (the canvas renders them right-to-left). */
 export const T = Object.freeze({
-  showFace: 'أظهر وجهك للبدء',
-  holdStill: 'اثبت قليلًا…',
-  oneFace: 'وجه واحد فقط من فضلك',
-  pressSpace: 'اضغط Space للبدء',
-  nextPlayer: (s) => `اللاعب التالي خلال ${s}…`,
-  gridLabel: (n) => `لغز ${n}×${n}`,
-  getReady: 'استعد!',
-  faceLost: 'لم يعد الوجه ظاهرًا — حاول مجددًا',
+  start: 'ابدأ',
+  gridTitle: 'حجم اللغز',
+  startHintHand: 'اقرص مع التثبيت على «ابدأ» أو اضغط Space',
+  startHintMouse: 'انقر «ابدأ» أو اضغط Space',
+  gridKeys: 'المفاتيح 2–5 لتغيير الحجم',
+  getReady: 'استعد! انظر إلى الكاميرا',
+  noFace: 'لم يتم اكتشاف وجه، حاول مرة أخرى',
+  noFaceModel: 'نموذج الوجه غير متاح — سيتم التقاط وسط الصورة',
   target: 'الصورة الهدف',
   moves: 'الحركات',
   time: 'الوقت',
@@ -104,7 +103,7 @@ export const T = Object.freeze({
   mouseOn: 'وضع الماوس مفعّل',
   handOn: 'وضع اليد مفعّل',
   noHandModel: 'نموذج اليد غير متاح — وضع الماوس فقط',
-  gridNext: (n) => `لغز ${n}×${n} (الجولة القادمة)`,
+  gridSet: (n) => `حجم اللغز: ${n}×${n}`,
   modeHand: 'يد',
   modeMouse: 'ماوس',
 });

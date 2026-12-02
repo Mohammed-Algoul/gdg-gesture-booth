@@ -170,7 +170,7 @@ export function drawBoard(ctx, puzzle, image, board, { hover = null, dragFrom = 
   }
 }
 
-export function drawButton(ctx, r, label, color, progress = 0, hovered = false) {
+export function drawButton(ctx, r, label, color, progress = 0, hovered = false, size = 40) {
   fillRect(ctx, r.x, r.y, r.w, r.h, color, hovered ? 0.95 : 0.7, 14);
   if (progress > 0) {
     ctx.save();
@@ -182,7 +182,23 @@ export function drawButton(ctx, r, label, color, progress = 0, hovered = false) 
   }
   ctx.strokeStyle = WHITE; ctx.lineWidth = hovered ? 4 : 2;
   ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 14); ctx.stroke();
-  drawText(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 2, { size: 40 });
+  drawText(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 2, { size });
+}
+
+/** Grid-size choice: the selected one is solid GDG blue with a thick white border. */
+export function drawChoice(ctx, r, label, selected, progress = 0, hovered = false) {
+  fillRect(ctx, r.x, r.y, r.w, r.h, selected ? GOOGLE.blue : DARK, selected ? 0.95 : (hovered ? 0.85 : 0.65), 12);
+  if (progress > 0) {
+    ctx.save();
+    ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 12); ctx.clip();
+    const pw = r.w * Math.min(1, progress);
+    fillRect(ctx, r.x + r.w - pw, r.y, pw, r.h, WHITE, 0.4);       // RTL: fills right -> left
+    ctx.restore();
+  }
+  ctx.strokeStyle = selected ? WHITE : (hovered ? GOOGLE.yellow : 'rgba(255,255,255,0.5)');
+  ctx.lineWidth = selected ? 4 : (hovered ? 3 : 2);
+  ctx.beginPath(); ctx.roundRect(r.x, r.y, r.w, r.h, 12); ctx.stroke();
+  drawText(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, { size: 28, weight: selected ? 800 : 600 });
 }
 
 export function drawRing(ctx, cx, cy, radius, progress, color = GOOGLE.green) {

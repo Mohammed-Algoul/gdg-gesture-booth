@@ -15,7 +15,8 @@ BASE_DIR = Path(__file__).resolve().parent
 @dataclass
 class Config:
     # --- Puzzle -------------------------------------------------------------
-    grid_size: int = 3                 # N x N tiles (2..6). Keys 2-6 change it live.
+    grid_size: int = 3                 # default N x N; picked on the start screen (2x2 .. 5x5)
+    grid_choices: tuple[int, ...] = (2, 3, 4, 5)   # picker buttons + keys 2-5; last choice is kept
     puzzle_size: int = 480             # captured face crop is resized to this (px, square)
     face_margin: float = 0.40          # extra space around the detected face box (0.40 = 40%)
 
@@ -28,13 +29,12 @@ class Config:
     display_height: int = 720          # drawing canvas height; width follows the camera's aspect
                                        # (640x480 -> 960x720, 1280x720 -> 1280x720)
 
-    # --- Face trigger ---------------------------------------------------------
+    # --- Start + capture (nothing starts automatically: the player presses START)
     face_min_confidence: float = 0.6
     face_min_size: float = 0.18        # ignore faces smaller than this fraction of frame height
-    face_steady_seconds: float = 1.0   # how long one face must stay still before the countdown
-    face_steady_tolerance: float = 0.25  # max centre jitter per frame, as a fraction of face size
     countdown_seconds: int = 3
-    next_player_cooldown: float = 4.0  # after a round, wait this long before a face can start a new one
+    capture_face_max_age: float = 0.5  # at capture time a face must have been seen this recently
+    button_hold_seconds: float = 1.0   # pinch-hold on any on-screen button (START, grid size, YES/NO)
 
     # --- Hand / pinch ---------------------------------------------------------
     # Pinch ratio = distance(thumb tip, index tip) / hand size.
@@ -49,7 +49,6 @@ class Config:
 
     # --- Win / consent --------------------------------------------------------
     win_animation_seconds: float = 2.2
-    consent_hold_seconds: float = 1.0      # pinch-hold time on YES/NO
     consent_timeout_seconds: float = 30.0  # nobody answers -> treated as NO (nothing saved)
     saved_message_seconds: float = 2.5
 

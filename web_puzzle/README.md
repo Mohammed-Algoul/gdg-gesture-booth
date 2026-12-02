@@ -5,8 +5,8 @@
 **تشغيل سريع:** افتح الرابط في Chrome أو Edge واسمح بالكاميرا:
 <code dir="ltr">https://mohammed-algoul.github.io/gdg-gesture-booth/web_puzzle/</code>
 افتحه **مرة واحدة مع إنترنت** على لابتوب الفعالية، وبعدها يعمل **بدون إنترنت** من نفس المتصفح.
-أظهر وجهك ← عدّ تنازلي ← حلّ اللغز بقرص الإبهام والسبابة ← اختر «نعم» لتنزيل الصورة بالإطار.
-المفاتيح: <code dir="ltr">M</code> وضع الماوس · <code dir="ltr">Space</code> بدء جولة يدويًا · <code dir="ltr">F</code> ملء الشاشة · <code dir="ltr">Q</code> إيقاف.
+اختر حجم اللغز (<code dir="ltr">2×2</code>–<code dir="ltr">5×5</code>) ثم اضغط «ابدأ» (نقرة، أو <code dir="ltr">Space</code>، أو اقرص مع التثبيت على الزر ثانية) ← عدّ تنازلي ← التقاط الوجه ← حلّ اللغز بقرص الإبهام والسبابة ← «نعم» لتنزيل الصورة بالإطار. لا شيء يبدأ تلقائيًا، وبعد كل جولة تعود شاشة البداية.
+المفاتيح: <code dir="ltr">M</code> وضع الماوس · <code dir="ltr">Space</code> ابدأ · <code dir="ltr">2</code>–<code dir="ltr">5</code> حجم اللغز · <code dir="ltr">F</code> ملء الشاشة · <code dir="ltr">Q</code> إيقاف.
 
 </div>
 
@@ -20,7 +20,7 @@ build step, no CDN, no analytics, no uploads.
 |---|---|
 | `puzzle.py` | `puzzle.js` (shuffle never solved, swap, point→tile) |
 | `gestures.py` | `gestures.js` (pinch ratio, EMA, hysteresis 0.28 / 0.42, debounce, grace period) |
-| `game.py` | `game.js` (ATTRACT → COUNTDOWN → PLAY → WIN → CONSENT, mouse fallback, pinch-hold YES/NO) |
+| `game.py` | `game.js` (start screen → COUNTDOWN → PLAY → WIN → CONSENT → start screen, mouse fallback, pinch-hold buttons) |
 | `render.py` | `render.js` (Canvas 2D: board, 21 landmarks, cursor, buttons, confetti) |
 | `frame_style.py` + `FrameOverlay` | `frame.js` (rounded 4-colour gradient border + white pill with `assets/gdg_logo.png`) |
 | `vision.py` | `vision.js` (MediaPipe Tasks Vision for JS: FaceDetector + HandLandmarker) |
@@ -30,6 +30,7 @@ Differences:
 - The UI text is Arabic and the layout is mirrored for RTL: stats on the right, tips on the left,
   and on the consent screen the photo on the right with the buttons on the left.
 - Saving downloads `GDG_FacePuzzle_YYYYMMDD_HHMMSS.png` through the browser, **only after YES**.
+- The last grid size is remembered in `localStorage`, so it survives page reloads. Python keeps it in memory.
 - `Q` stops the game and turns the camera off (a page can't close itself). A button restarts it.
 
 ## Files that are shared, not copied
@@ -73,9 +74,18 @@ The camera works only over HTTPS or `http://localhost`, not by opening `file://`
 ## Tests
 
 `node --test` from the repo root runs the unit tests in `web_puzzle/tests/` (puzzle, gestures,
-frame window detection, crop, file name), along with the photo booth's tests.
+frame window detection, crop, file name), along with the photo booth's tests. `game_flow.test.js` runs
+the real `Game` class with a no-op canvas to test the start screen:
+- it never auto-starts
+- START works by click, Space, and pinch-hold (the hand must be seen open first)
+- the grid picker works by key, click and pinch-hold, and the choice is remembered
+- with no face at capture time it returns to the start screen
+- after YES / NO / timeout it returns to the start screen and waits there
 The game was also tested end-to-end in headless Chromium:
 - A fake camera streamed a real portrait photo, so the real FaceDetector, countdown and capture ran.
+  START and the grid size were chosen by simulated pinch-hold and by real mouse clicks. The grid
+  size survived a reload.
+- A second fake camera with no face checked the "لم يتم اكتشاف وجه، حاول مرة أخرى" path.
 - The real HandLandmarker ran on a hand photo (21 landmarks).
 - Simulated pinches solved the puzzle, and pinch-hold YES triggered the download.
 - Real mouse events checked the mouse fallback, and NO produced no download.
